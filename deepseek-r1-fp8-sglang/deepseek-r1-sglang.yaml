@@ -1,0 +1,58 @@
+#cloud-config
+# DeepSeek-R1 (FP8) on 8x MI300X, SGLang 17c0bb6bf, AITER 620fdaac5 (ROCm image pinned by digest).
+# OPT=1 (default) installs the kernels of the open pull requests listed in the README into the image, then serves.
+# OPT=0 serves the same image unchanged.
+# This template has not been started on 8 GPUs and whole-model speed has not been measured: compare OPT=1 with OPT=0.
+
+write_files:
+  - path: /opt/hotaisle-opt/SHA256SUMS
+    permissions: '0644'
+    content: |
+      692310988e69376c0089984c44aa0621452d4de183a4f4898d5388f475e45211  install.sh
+      677abae608108e48d2d01890b5ca12104d98e555bcfcb3454e093cbaceefaa32  aiter.files
+      f5f13d94f1a45d9f92fe334a701a40ad8d352170a07e2b918c05ffded3580afe  aiter.parts
+      880fbddbe51de3597ff17fe64c5d84524481a54cd9e1bb0c4b72519f8963be6c  prs.txt
+      a33ac31410d3415a127abcb5bd0d914edfe25122aaa2447b7b31b5e20391bf95  sglang.files
+      e02ba01df0d4f58acd200f31a04c225ca9df911cfa0cd71c20c8b61f53f892c8  sglang.parts
+      6b47aa097f2f2a842708fd1eadb084589161c139eac21977633b865639c70c9c  compare.sh
+
+runcmd:
+  - |
+    OPT=1
+    FAST_MLA=0
+    PRE=""
+    EXTRA=""
+    if [ "$OPT" = "1" ]; then
+      cd /opt/hotaisle-opt
+      for f in $(cut -c67- SHA256SUMS); do
+        curl -fsSL --retry 5 -O https://raw.githubusercontent.com/hotaisle/cloud-init-templates/master/deepseek-r1-fp8-sglang/opt/$f || break
+      done
+      if sha256sum -c SHA256SUMS; then
+        PRE="bash /opt/hotaisle-opt/install.sh &&"
+        EXTRA="$EXTRA -v /opt/hotaisle-opt:/opt/hotaisle-opt:ro"
+        if [ "$FAST_MLA" = "1" ]; then EXTRA="-e AITER_MLA_DECODE_GFX942_FAST=1 $EXTRA"; fi
+      else
+        PRE="echo 'hotaisle-opt: NOT INSTALLED: a file under opt/ could not be fetched or has another SHA-256. This server runs the original image.';"
+      fi
+    fi
+    echo "Starting SGLang Docker container (OPT=$OPT)..."
+    docker run -d \
+      --name sglang \
+      --network=host \
+      --group-add=video \
+      --ipc=host \
+      --cap-add=SYS_PTRACE \
+      --security-opt seccomp=unconfined \
+      --privileged \
+      --device /dev/kfd \
+      --device /dev/dri \
+      --restart=always \
+      -v /root/.cache/huggingface:/root/.cache/huggingface \
+      -e SGLANG_USE_AITER=1 \
+      -e SGLANG_AITER_MLA_PERSIST=1 \
+      $EXTRA \
+      --entrypoint bash \
+      rocm/sgl-dev@sha256:cf9817246e7eef2aadd929c633d6efb9830a68d8d1893623ac0bc77bf1f45a8c \
+      -c "$PRE exec python3 -m sglang.launch_server --model-path deepseek-ai/DeepSeek-R1-0528 --tp 8 --host 0.0.0.0 --port 8000 --mem-fraction-static 0.8 --disable-radix-cache --cuda-graph-max-bs-decode 128 --kv-cache-dtype fp8_e4m3 --attention-backend aiter --chunked-prefill-size 131072 --max-prefill-tokens 131072 --trust-remote-code"
+  - |
+    echo "SGLang container started. Check status with: docker logs sglang"
