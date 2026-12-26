@@ -1,0 +1,30 @@
+#cloud-config
+# Qwen3-30B-A3B (bf16) on one MI300X, vLLM 0.36.0rc1.dev217+g124544149 (ROCm nightly image pinned by digest).
+# OPT=1 (default) turns on AITER, AMD's kernel library, which the image already contains.
+# OPT=0 serves the same image with its defaults (AITER off). See README for the measured speed.
+
+runcmd:
+  - |
+    OPT=1
+    EXTRA=""
+    if [ "$OPT" = "1" ]; then EXTRA="-e VLLM_ROCM_USE_AITER=1"; fi
+    echo "Starting vLLM Docker container (OPT=$OPT)..."
+    docker run -d \
+      --name vllm \
+      --network=host \
+      --group-add=video \
+      --ipc=host \
+      --cap-add=SYS_PTRACE \
+      --security-opt seccomp=unconfined \
+      --privileged \
+      --device /dev/kfd \
+      --device /dev/dri \
+      --restart=always \
+      -v /root/.cache/huggingface:/root/.cache/huggingface \
+      $EXTRA \
+      --entrypoint vllm \
+      vllm/vllm-openai-rocm@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d \
+      serve Qwen/Qwen3-30B-A3B
+  - |
+    echo "vLLM container started. Check status with: docker logs vllm"
+    echo "With OPT=1 the log shows lines that start with: [aiter] [fused_moe] using"
