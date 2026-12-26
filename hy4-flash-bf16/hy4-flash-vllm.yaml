@@ -1,0 +1,48 @@
+#cloud-config
+# HY4 Flash (bf16) on 8x MI300X, vLLM 0.36.0rc1.dev217+g124544149 (ROCm image pinned by digest).
+# OPT=1 (default) installs the kernels of the open pull requests listed in the README into the image, then serves.
+# OPT=0 installs only what the model needs to start on MI300X (vllm-project/vllm#73233).
+# This template has not been started on 8 GPUs and whole-model speed has not been measured: compare OPT=1 with OPT=0.
+
+write_files:
+  - path: /opt/hotaisle-opt/SHA256SUMS
+    permissions: '0644'
+    content: |
+      2701e575cd5f0f9b7cdd3dcb83522f1e2c29b75b98c18f504253bfe296dc4ce5  install.sh
+      853b7312ea2c37aaa6b3db5f22d2641a46b433b620f55827999b836295228a11  prs.txt
+      5650f1231ecea629ff359c7cc653f655d905221560d1da3f6af6c64e54fdbd97  vllm-needed.files
+      5d43f01bfce6528d5a57720f1988ff18bb4c5da01abab6c18ec3afcaddee4539  vllm-needed.parts
+      5650f1231ecea629ff359c7cc653f655d905221560d1da3f6af6c64e54fdbd97  vllm-opt.files
+      c7dcf0a76206f1900c1ee00e9a98ab83276c30ded71db9b421c1d76573c8d9e8  vllm-opt.parts
+
+runcmd:
+  - |
+    OPT=1
+    EXTRA=""
+    cd /opt/hotaisle-opt
+    for f in $(cut -c67- SHA256SUMS); do
+      curl -fsSL --retry 5 -O https://raw.githubusercontent.com/hotaisle/cloud-init-templates/master/hy4-flash-bf16/opt/$f || exit 1
+    done
+    sha256sum -c SHA256SUMS || exit 1
+    PRE="bash /opt/hotaisle-opt/install.sh $OPT &&"
+    EXTRA="$EXTRA -v /opt/hotaisle-opt:/opt/hotaisle-opt:ro"
+    echo "Starting vLLM Docker container (OPT=$OPT)..."
+    docker run -d \
+      --name vllm \
+      --network=host \
+      --group-add=video \
+      --ipc=host \
+      --cap-add=SYS_PTRACE \
+      --security-opt seccomp=unconfined \
+      --privileged \
+      --device /dev/kfd \
+      --device /dev/dri \
+      --restart=always \
+      -v /root/.cache/huggingface:/root/.cache/huggingface \
+      -e VLLM_ROCM_USE_AITER=1 \
+      $EXTRA \
+      --entrypoint bash \
+      vllm/vllm-openai-rocm@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d \
+      -c "$PRE exec vllm serve tencent/Hy4-flash --tensor-parallel-size 8 --dtype bfloat16 --max-model-len 8192 --max-num-seqs 4 --max-num-batched-tokens 8192 --limit-mm-per-prompt.image 1 --limit-mm-per-prompt.video 0"
+  - |
+    echo "vLLM container started. Check status with: docker logs vllm"
