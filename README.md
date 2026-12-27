@@ -6,11 +6,14 @@ Example cloud-init templates for HotManager VM provisioning.
 
 Starts vLLM Docker container with GPU acceleration on first boot.
 
-For a specific checkpoint, use its pinned ROCm image and model revision:
+## Model-specific templates
+
+These templates pin the ROCm image and model revisions:
 
 | Model | MI300X GPUs | Launch |
 |---|---:|---|
 | [Qwen3-30B-A3B BF16](qwen3-30b-a3b-bf16/README.md) | 1 | vLLM with AITER on first boot |
+| [WorldFlow BF16](worldflow-bf16/README.md) | 1 | Text-to-video with PyTorch on ROCm, sample rendered on first boot |
 | [Tencent Hy4.1-flash BF16](hy4-flash-bf16/README.md) | 2 | Patched vLLM on first boot |
 | [DeepSeek-R1-0528 FP8](deepseek-r1-fp8-sglang/README.md) | 8 | Patched SGLang with AITER, manual start after code review |
 
