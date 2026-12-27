@@ -6,6 +6,16 @@ Example cloud-init templates for HotManager VM provisioning.
 
 Starts vLLM Docker container with GPU acceleration on first boot.
 
+For a specific checkpoint, use its pinned ROCm image and model revision:
+
+| Model | MI300X GPUs | Launch |
+|---|---:|---|
+| [Qwen3-30B-A3B BF16](qwen3-30b-a3b-bf16/README.md) | 1 | vLLM with AITER on first boot |
+| [Tencent Hy4.1-flash BF16](hy4-flash-bf16/README.md) | 2 | Patched vLLM on first boot |
+| [DeepSeek-R1-0528 FP8](deepseek-r1-fp8-sglang/README.md) | 8 | Patched SGLang with AITER, manual start after code review |
+
+The API example below is for VMs. For eight-GPU bare metal, follow the DeepSeek SSH instructions instead. Use a dedicated machine: publishing on localhost keeps the API off the public interface, but other containers on the same bridge can still connect.
+
 ## API Usage
 
 ### Environment Variables
@@ -36,25 +46,6 @@ curl -X 'POST' \
   }'
 ```
 
-## Accessing vLLM
-
-```bash
-# SSH to VM
-ssh hotaisle@<vm-ip>
-
-# Test vLLM API from inside VM
-curl http://localhost:8000/v1/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "Qwen/Qwen2-7B-Instruct",
-    "prompt": "Write a haiku about artificial intelligence",
-    "max_tokens": 128,
-    "top_p": 0.95,
-    "top_k": 20,
-    "description": "Test vLLM API call"
-  }'
-```
-
 ## Important Note on VM Availability
 
 When provisioning a VM with cloud-init, the VM will reboot and may not be available over SSH until cloud-init completes. This is different from VMs provisioned without cloud-init, which are available immediately.
@@ -74,7 +65,7 @@ curl http://localhost:8000/v1/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "Qwen/Qwen2-7B-Instruct",
-    "prompt": "Write a hatiku about artificial intelligence",
+    "prompt": "Write a haiku about artificial intelligence",
     "max_tokens": 128,
     "top_p": 0.95,
     "top_k": 20,
