@@ -1,44 +1,51 @@
-# HY4 Flash (bf16) on 8 MI300X GPUs, vLLM
+# Hy4.1-flash BF16 on two MI300X GPUs with vLLM
 
-HY4 Flash does not start on MI300X in this image. This template installs the pull request that adds the missing support:
-
-- [vllm-project/vllm#73233](https://github.com/vllm-project/vllm/pull/73233) (open)
-
-`hy4-flash-vllm.yaml` starts vLLM with `tencent/Hy4-flash` on first boot, on port 8000. It first installs the files of the pull requests listed below into the image. `docker logs vllm 2>&1 | grep hotaisle-opt` says `installed`, or names the pull request that could not be installed; without the speedups the server still runs, without vllm-project/vllm#73233 it does not start.
+[hy4-flash-vllm.yaml](hy4-flash-vllm.yaml) serves the [full Tencent checkpoint](https://huggingface.co/tencent/Hy4.1-flash/tree/e08355106a4203e212bc512c809912a28d2509ff) on one VM. It uses two-way tensor parallelism, an 8,192-token context per request and up to four active sequences. The four Engram tables stay in host RAM. Each prompt can include one image and no video. DFly speculative decoding is off.
 
 ## Usage
 
-Use the API call in the [top-level README](../README.md) with this `user_data_url` and `"count": 8`:
+Use the [API example](../README.md) with `"count": 2` and this `user_data_url`:
 
 ```
 https://raw.githubusercontent.com/hotaisle/cloud-init-templates/master/hy4-flash-bf16/hy4-flash-vllm.yaml
 ```
 
-The first boot downloads about 441 GB of weights. When it is up, run this on the VM:
+The VM needs Docker, AMD GPU drivers, and space for the ROCm image and 440.5 GB of weights. First boot downloads the pinned model into a persistent Hugging Face cache. Allow time for the download and startup. Follow progress over SSH with `sudo docker logs -f vllm`.
+
+The API listens only on `127.0.0.1:8000`. Run these checks on the VM:
 
 ```bash
-curl http://localhost:8000/v1/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model": "tencent/Hy4-flash", "prompt": "Write a haiku about artificial intelligence", "max_tokens": 128}'
+curl -f http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "tencent/Hy4.1-flash",
+    "messages": [{"role": "user", "content": "What is 19 plus 23? Reply with just the number."}],
+    "chat_template_kwargs": {"reasoning_effort": "no_think"},
+    "temperature": 0,
+    "max_tokens": 32
+  }'
 ```
 
-To serve without the speedups, set `OPT=0` in the first line of `runcmd`. vllm-project/vllm#73233 is installed either way, because the model does not start on MI300X in this image without it.
-vLLM logs a warning about ROCm/aiter#6277 at startup. The aiter in this image (0.1.31.post1) already includes that fix.
+## What we tested
 
+We loaded all 132 shards of the pinned checkpoint on a Hot Aisle VM with two MI300X GPUs and 436 GiB of host RAM. We mounted a downloaded snapshot for the test rather than running cloud-init from a fresh boot. The server answered `42`, identified shapes in an image and retrieved a phrase from a 7,964-token prompt. We did not test longer contexts.
 
-## Included pull requests
+vLLM reported 163.4 GiB of model memory per GPU. With the runtime and cache, each GPU used about 186.7 GiB and the VM used about 151 GiB of host RAM after startup. Loading the weights took 161 seconds.
 
-- [vllm-project/vllm#74407](https://github.com/vllm-project/vllm/pull/74407) (open draft)
-- [vllm-project/vllm#74408](https://github.com/vllm-project/vllm/pull/74408) (open draft)
+| Concurrent requests | Median aggregate output tokens/s |
+| ---: | ---: |
+| 1 | 41.13 |
+| 4 | 130.40 |
 
-## Results
+Each result is the median of three warm runs with 128 output tokens per request, including prompt processing time. The four-request rate is for all requests combined.
 
-This template has not been started on 8 GPUs, on a Hot Aisle machine or anywhere else. The checks here are from one MI300X, with the model cut to 6 layers at the per-GPU shape and random weights; the whole-model speed has not been measured. To compare, start the template with `OPT=1` and with `OPT=0`.
+## Image and patches
 
-Without vllm-project/vllm#73233, the same cut model on one MI300X stops with `Flash sparse MLA on ROCm requires gfx950`. With `OPT=0` and with `OPT=1` the server started from the template's own commands, with the cut model on one GPU, and answered every request. When the files of a speedup PR could not be downloaded it started with vllm-project/vllm#73233 only, and the log said so.
+The template pins the ROCm image by digest (vLLM `0.36.0rc1.dev217+g124544149`). The [installer](opt/install.sh) verifies upstream files and the assembled patches by SHA-256 before copying them into the container. The original image alone cannot serve this checkpoint on MI300X.
 
-The output tokens, their log-probabilities and those of the prompt were identical with `OPT=1` and `OPT=0` for 12 prompts of 1 to 8000 tokens, sent one at a time (48 output tokens each). With both new kernels broken on purpose, all 12 outputs changed. Random weights say nothing about answer quality.
+- [vLLM #73233](https://github.com/vllm-project/vllm/pull/73233) adds MI300X support for sparse attention and MoE.
+- [vLLM #77374](https://github.com/vllm-project/vllm/pull/77374) supplies two loader entries for `logit_correction.` and `lm_head.` in the auxiliary DFly weights. Other weight validation stays intact.
+- `OPT=1` also installs the kernels from [vLLM #74407](https://github.com/vllm-project/vllm/pull/74407) and [#74408](https://github.com/vllm-project/vllm/pull/74408). We measured only this configuration. Set `OPT=0` in `runcmd` to omit those kernels.
 
-The server arguments follow the vLLM recipe for this model: context length 8192 and 4 requests at a time. DFly speculative decoding is off, because it is not available on MI300X.
-
-Whether the model fits in GPU memory is estimated from the size of its weights.
+Startup stops if any requested patch fails to install. Check `sudo docker logs vllm` for `hotaisle-opt` messages. The image may warn about [AITER #6277](https://github.com/ROCm/aiter/pull/6277); we have not confirmed which fixes the bundled kernels include.
