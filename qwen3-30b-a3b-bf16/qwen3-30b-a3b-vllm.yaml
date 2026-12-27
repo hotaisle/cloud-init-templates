@@ -5,26 +5,26 @@
 
 runcmd:
   - |
+    set -eu
     OPT=1
     EXTRA=""
     if [ "$OPT" = "1" ]; then EXTRA="-e VLLM_ROCM_USE_AITER=1"; fi
     echo "Starting vLLM Docker container (OPT=$OPT)..."
     docker run -d \
       --name vllm \
-      --network=host \
+      -p 127.0.0.1:8000:8000 \
       --group-add=video \
-      --ipc=host \
-      --cap-add=SYS_PTRACE \
-      --security-opt seccomp=unconfined \
-      --privileged \
+      --ipc=host --ulimit memlock=-1:-1 \
       --device /dev/kfd \
       --device /dev/dri \
-      --restart=always \
+      --restart=unless-stopped \
       -v /root/.cache/huggingface:/root/.cache/huggingface \
+      -e VLLM_NO_USAGE_STATS=1 \
       $EXTRA \
       --entrypoint vllm \
       vllm/vllm-openai-rocm@sha256:fa6a0f2be0cde031fd4969c6df9538cc35804bcb0de27a9e4c4587aff61a566d \
-      serve Qwen/Qwen3-30B-A3B
-  - |
+      serve Qwen/Qwen3-30B-A3B \
+      --revision ad44e777bcd18fa416d9da3bd8f70d33ebb85d39 \
+      --dtype bfloat16 --host 0.0.0.0 --port 8000
     echo "vLLM container started. Check status with: docker logs vllm"
     echo "With OPT=1 the log shows lines that start with: [aiter] [fused_moe] using"
