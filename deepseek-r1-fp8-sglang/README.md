@@ -22,6 +22,8 @@ With both `OPT` values the server command is that of [SGLang's MI300X recipe for
 
 The kernels of sgl-project/sglang#59368 treat NaN and Inf differently from the original. For a row of the input that contains a NaN but no Inf, the original returns finite values; for a row that contains an Inf it returns ±Inf and a few NaNs. These kernels return NaN for the whole row. Finite inputs are not affected. This non-finite input behavior is based on code inspection, not a GPU test.
 
+The version of sgl-project/sglang#59368 pinned here is for DeepSeek-R1 only. With GLM-5.3-Flash in place of DeepSeek-R1, some calls can return wrong values at some batch sizes.
+
 ## Full checkpoint on Hot Aisle
 
 We served all 163 shards on eight MI300X GPUs in SPX mode using the pinned image, verified SGLang and AITER patches, tensor parallelism 8 and an FP8 KV cache. The optional fast MLA and MoE kernels were off. We ran the Will It Fit command against a downloaded snapshot on bare metal, not a VM boot. All eight ranks loaded the weights in 88.61–92.66 seconds and reported 79.75 GB model memory each. The model answered `42` for `19 + 23` and explained why ice floats.
